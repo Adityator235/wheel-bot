@@ -27,3 +27,5 @@ wheel/
 ## Changelog
 
 - v0.1 (2026-12-23) — initial plan; no code yet.
+- v0.2 (2026-12-23) — core built: env, log, legs, safety, broker (thin), wheel
+  loop; 8 tests green. Real options submit not wired yet (W-002).
