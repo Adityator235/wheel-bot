@@ -12,8 +12,8 @@ class FakeBroker:
     def position(self, symbol):
         return self.positions.get(symbol, 0)
 
-    def submit_option(self, symbol, strike, action, expiry):
-        self.orders.append((symbol, strike, action, expiry))
+    def submit_option(self, symbol, price, action):
+        self.orders.append((symbol, price, action))
         return {"status": "recorded", "symbol": symbol, "action": action}
 
 
@@ -31,6 +31,35 @@ class PaperBroker:
         except Exception:
             return 0
 
-    def submit_option(self, symbol, strike, action, expiry):
-        # Options order shape varies; confirm against docs.alpaca.markets.
-        raise NotImplementedError("wire to Alpaca options before real runs")
+    def submit_option(self, symbol, price, action, days=7):
+        # Fetch the real chain, pick one listed contract, and place a LIMIT
+        # SELL order (day). Limit keeps the fill price sane on wide options.
+        from alpaca.trading.enums import (ContractType, OrderSide, OrderType,
+                                          TimeInForce)
+        from alpaca.trading.requests import (GetOptionContractsRequest,
+                                            LimitOrderRequest)
+        from . import legs
+
+        kind = "put" if action == "sell_put" else "call"
+        # A single page returns one expiry; ask for a window so future
+        # expirations come back and we can pick the nearest to target.
+        from datetime import date as _d, timedelta as _td
+        today = _d.today()
+        req = GetOptionContractsRequest(
+            underlying_symbols=[symbol],
+            type=ContractType.PUT if kind == "put" else ContractType.CALL,
+            expiration_date_gte=today + _td(days=2),
+            expiration_date_lte=today + _td(days=30))
+        resp = self.client.get_option_contracts(req)
+        contracts = (resp.option_contracts if hasattr(resp, "option_contracts")
+                     else resp.get("option_contracts", []))
+        contract = legs.pick_contract(contracts, price, kind, days)
+        if contract is None:
+            raise RuntimeError("no tradable contract found")
+
+        limit = round(float(contract.close_price), 2) if contract.close_price else 0.5
+        order = LimitOrderRequest(
+            symbol=contract.symbol, qty=100, side=OrderSide.SELL,
+            type=OrderType.LIMIT, time_in_force=TimeInForce.DAY,
+            limit_price=limit)
+        return self.client.submit_order(order)
